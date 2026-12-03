@@ -14,7 +14,7 @@ self.addEventListener("fetch", e => {
   const r = e.request; if(r.method !== "GET") return;
   const url = new URL(r.url);
   if(/\/(api\.php|config\.json)$/.test(url.pathname)) return;          // exercise results always go straight to the hosting
-  if(url.origin === location.origin && url.pathname.startsWith("/bai/")) return;   // trang bài tĩnh (SEO): luôn lấy từ mạng
+  if(url.origin === location.origin && /^\/(bai\/|chinh-sach-quyen-rieng-tu|privacy-policy)/.test(url.pathname)) return;   // trang tĩnh (bài học SEO, quyền riêng tư): luôn lấy từ mạng
   const page = url.origin === location.origin && /\/(index\.html)?$/.test(url.pathname);
   if(page){
     const cacheP = caches.open(CACHE), hitP = cacheP.then(c => c.match("index.html"));
