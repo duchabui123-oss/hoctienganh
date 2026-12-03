@@ -2,7 +2,7 @@
 """SEO cho tienganhkhongkho.com (build.py gọi sau khi tạo dist/index.html)
 - dist/bai/<ten-bai>.html : mỗi bài một trang tĩnh, có tiêu đề, mô tả, nội dung đầy đủ để máy tìm kiếm đọc
 - dist/sitemap.xml, dist/robots.txt
-- dist/chinh-sach-quyen-rieng-tu.html (mở bằng /chinh-sach-quyen-rieng-tu) và privacy-policy.html (chuyển hướng tới trang trên)
+- dist/chinh-sach-quyen-rieng-tu.html (mở bằng /chinh-sach-quyen-rieng-tu) và privacy-policy.html (cùng nội dung, mở bằng /privacy-policy)
 - seo_head() / seo_home_body(): thẻ meta, dữ liệu có cấu trúc, danh sách bài cho trang chủ
 """
 import json, os, re, html, unicodedata, shutil
@@ -219,7 +219,8 @@ def write_all(data, mark, fonts, icon_tag, css, release_date, priv=None):
     urls = [(SITE + '/', release_date, '1.0')] + [(SITE + '/bai/' + x['slug'] + '.html', (x['p'].get('updated') or release_date)[:10], '0.8') for x in ls]
     if priv:
         open('dist/' + PRIV + '.html', 'w', encoding='utf8').write(privacy_page(priv, mark, fonts, icon_tag, '/bai/style.css'))
-        open('dist/privacy-policy.html', 'w', encoding='utf8').write(redirect_page(SITE + '/' + PRIV))
+        # /privacy-policy: cùng nội dung đầy đủ (Facebook, cửa hàng ứng dụng đọc được ngay), canonical trỏ về trang tiếng Việt
+        open('dist/privacy-policy.html', 'w', encoding='utf8').write(privacy_page(priv, mark, fonts, icon_tag, '/bai/style.css'))
         urls.insert(1, (SITE + '/' + PRIV, release_date, '0.3'))
     open('dist/sitemap.xml', 'w', encoding='utf8').write('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
         ''.join('<url><loc>' + u + '</loc><lastmod>' + d + '</lastmod><priority>' + pr + '</priority></url>\n' for u, d, pr in urls) + '</urlset>\n')
