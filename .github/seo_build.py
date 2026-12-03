@@ -2,6 +2,7 @@
 """SEO cho tienganhkhongkho.com (build.py gọi sau khi tạo dist/index.html)
 - dist/bai/<ten-bai>.html : mỗi bài một trang tĩnh, có tiêu đề, mô tả, nội dung đầy đủ để máy tìm kiếm đọc
 - dist/sitemap.xml, dist/robots.txt
+- dist/chinh-sach-quyen-rieng-tu.html (mở bằng /chinh-sach-quyen-rieng-tu) và privacy-policy.html (chuyển hướng tới trang trên)
 - seo_head() / seo_home_body(): thẻ meta, dữ liệu có cấu trúc, danh sách bài cho trang chủ
 """
 import json, os, re, html, unicodedata, shutil
@@ -159,10 +160,56 @@ def page(x, all_ls, data, mark, fonts, icon_tag, css_href):
             '<div class="prose">' + body + '</div></article>'
             + ('<section class="sp-rel card"><h2 class="sub-h">Bài học liên quan</h2><ul>' + ''.join('<li><a href="/bai/' + y['slug'] + '.html">' + esc(y['p']['title']) + '</a></li>' for y in sib) + '</ul></section>' if sib else '')
             + '</main><footer class="sp-foot"><div class="sp-foot-in"><p><b>' + NAME + '</b> – trang học tiếng Anh miễn phí cho mọi lứa tuổi. '
-            '<a href="/">Trang chủ</a> · <a href="/#bai-tap">Bài tập</a> · <a href="/#kiem-tra-trinh-do">Kiểm tra trình độ</a> · <a href="' + STORE + '">Ứng dụng cho Windows</a> · <a href="/#quyen-rieng-tu">Quyền riêng tư</a></p></div></footer>'
+            '<a href="/">Trang chủ</a> · <a href="/#bai-tap">Bài tập</a> · <a href="/#kiem-tra-trinh-do">Kiểm tra trình độ</a> · <a href="' + STORE + '">Ứng dụng cho Windows</a> · <a href="/chinh-sach-quyen-rieng-tu">Quyền riêng tư</a></p></div></footer>'
             '</body></html>')
 
-def write_all(data, mark, fonts, icon_tag, css, release_date):
+PRIV = 'chinh-sach-quyen-rieng-tu'
+
+def privacy_html(src):
+    """Lấy nội dung trang Quyền riêng tư từ hàm privacyView() trong index.html (một nguồn duy nhất)."""
+    m = re.search(r'function privacyView\(\)\{\s*return `([\s\S]*?)`;\s*\}', src)
+    if not m: return None
+    t = m.group(1)
+    t = re.sub(r'\$\{esc\(D\(\)\.site\.name[^}]*\}', esc(NAME), t)
+    if '${' in t: return None                      # mẫu có biểu thức lạ: không đoán, bỏ qua
+    b = re.search(r'<div class="card prose priv">([\s\S]*)</div>\s*</div>\s*$', t)
+    return b.group(1).strip() if b else None
+
+def privacy_page(body, mark, fonts, icon_tag, css_href):
+    url = SITE + '/' + PRIV
+    t = 'Chính sách quyền riêng tư'
+    d = ('Chính sách quyền riêng tư của ' + NAME + ': trang lưu gì, dùng để làm gì, ai xem được, lưu ở đâu, '
+         'bố mẹ cần biết gì và cách xóa tài khoản.')
+    upd = re.search(r'Cập nhật ngày (\d{1,2})/(\d{1,2})/(\d{4})', body)
+    mod = '%s-%02d-%02d' % (upd.group(3), int(upd.group(2)), int(upd.group(1))) if upd else ''
+    ld = [{'@context': 'https://schema.org', '@type': 'WebPage', 'name': t, 'description': d, 'url': url, 'inLanguage': 'vi',
+           'dateModified': mod, 'isPartOf': {'@type': 'WebSite', 'name': NAME, 'url': SITE + '/'}}]
+    return ('<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<title>' + t + ' – ' + NAME + '</title><meta name="description" content="' + esc(d) + '">'
+            '<link rel="canonical" href="' + url + '"><meta name="robots" content="index,follow">'
+            '<meta property="og:type" content="website"><meta property="og:site_name" content="' + NAME + '">'
+            '<meta property="og:title" content="' + t + '"><meta property="og:description" content="' + esc(d) + '">'
+            '<meta property="og:url" content="' + url + '"><meta property="og:locale" content="vi_VN">'
+            '<meta property="og:image" content="' + SITE + '/og-image.png">'
+            '<meta name="theme-color" content="#2747C9"><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">'
+            + icon_tag + fonts + '<link rel="stylesheet" href="' + css_href + '">'
+            '<script type="application/ld+json">' + json.dumps(ld, ensure_ascii=False) + '</script></head><body>'
+            '<header class="sp-bar"><div class="sp-bar-in"><a class="sp-brand" href="/">' + mark + '<span>' + NAME + '</span></a>'
+            '<a class="btn btn-p" href="/">Vào trang học</a></div></header>'
+            '<main class="sp-main"><nav class="sp-crumb" aria-label="Vị trí"><a href="/">Trang chủ</a> / <span>Quyền riêng tư</span></nav>'
+            '<article class="card article"><h1 class="title">' + t + '</h1>'
+            '<div class="prose priv">' + body + '</div></article></main>'
+            '<footer class="sp-foot"><div class="sp-foot-in"><p><b>' + NAME + '</b> – trang học tiếng Anh miễn phí cho mọi lứa tuổi. '
+            '<a href="/">Trang chủ</a> · <a href="/#bai-tap">Bài tập</a> · <a href="' + STORE + '">Ứng dụng cho Windows</a> · '
+            '<a href="/' + PRIV + '">Quyền riêng tư</a></p></div></footer></body></html>')
+
+def redirect_page(to):
+    return ('<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>Chính sách quyền riêng tư – ' + NAME + '</title>'
+            '<link rel="canonical" href="' + to + '"><meta name="robots" content="noindex,follow">'
+            '<meta http-equiv="refresh" content="0;url=' + to + '"><script>location.replace(' + json.dumps(to) + ')</script></head>'
+            '<body><p>Trang đã chuyển tới <a href="' + to + '">' + to + '</a>.</p></body></html>')
+
+def write_all(data, mark, fonts, icon_tag, css, release_date, priv=None):
     ls = lessons(data)
     if os.path.isdir('dist/bai'): shutil.rmtree('dist/bai')
     os.makedirs('dist/bai', exist_ok=True)
@@ -170,6 +217,10 @@ def write_all(data, mark, fonts, icon_tag, css, release_date):
     for x in ls:
         open('dist/bai/' + x['slug'] + '.html', 'w', encoding='utf8').write(page(x, ls, data, mark, fonts, icon_tag, '/bai/style.css'))
     urls = [(SITE + '/', release_date, '1.0')] + [(SITE + '/bai/' + x['slug'] + '.html', (x['p'].get('updated') or release_date)[:10], '0.8') for x in ls]
+    if priv:
+        open('dist/' + PRIV + '.html', 'w', encoding='utf8').write(privacy_page(priv, mark, fonts, icon_tag, '/bai/style.css'))
+        open('dist/privacy-policy.html', 'w', encoding='utf8').write(redirect_page(SITE + '/' + PRIV))
+        urls.insert(1, (SITE + '/' + PRIV, release_date, '0.3'))
     open('dist/sitemap.xml', 'w', encoding='utf8').write('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
         ''.join('<url><loc>' + u + '</loc><lastmod>' + d + '</lastmod><priority>' + pr + '</priority></url>\n' for u, d, pr in urls) + '</urlset>\n')
     open('dist/robots.txt', 'w', encoding='utf8').write('User-agent: *\nAllow: /\nDisallow: /api.php\n\nSitemap: ' + SITE + '/sitemap.xml\n')
@@ -239,7 +290,9 @@ def main():
     print('Liên kết hỏng trong bài:', len(broken))
     for b in broken[:50]: print('  ', b)
     os.makedirs('dist', exist_ok=True)
-    ls = write_all(data, MARK, fonts, icon, css, datetime.date.today().isoformat())
+    priv = privacy_html(src)
+    print('Trang quyền riêng tư /' + PRIV + ':', 'đã tạo' if priv else 'KHÔNG tạo được (không đọc được privacyView trong index.html)')
+    ls = write_all(data, MARK, fonts, icon, css, datetime.date.today().isoformat(), priv)
     for f in os.listdir('dist'):   # chép ra gốc trang
         s, t = os.path.join('dist', f), f
         if os.path.isdir(s):
@@ -247,7 +300,7 @@ def main():
             shutil.copytree(s, t)
         else: shutil.copy(s, t)
     shutil.rmtree('dist')
-    print('Đã tạo', len(ls), 'trang bài, sitemap.xml, robots.txt')
+    print('Đã tạo', len(ls), 'trang bài, trang quyền riêng tư, sitemap.xml, robots.txt')
 
 if __name__ == '__main__':
     main()
