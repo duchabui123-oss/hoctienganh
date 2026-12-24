@@ -1,0 +1,64 @@
+name: Canh mã QR góp gạch
+
+# Mỗi ngày tải trang thật, so mã QR, số tài khoản và tên chủ tài khoản với giá trị gốc.
+# Khác đi (hoặc không tải được trang) thì mở một Issue để GitHub gửi email báo chủ kho.
+on:
+  schedule:
+    - cron: '0 0 * * *'      # 7 giờ sáng giờ Việt Nam
+    - cron: '0 12 * * *'     # 7 giờ tối giờ Việt Nam
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: So mã QR trên trang thật
+        id: so
+        env:
+          QR_SHA: 5eb93eebe60b1f247e825a90ce91587b301613c47ba94163fc7084c29ef89f66
+          QR_ACC: '3966008888'
+          QR_HOLDER: BUI DUC HA
+          QR_BANK: Techcombank
+        run: |
+          python3 - <<'PY'
+          import os, re, json, hashlib, time, urllib.request
+          url = "https://tienganhkhongkho.com/?canh-qr=%d" % time.time()
+          bad = []
+          try:
+              req = urllib.request.Request(url, headers={"Cache-Control": "no-cache", "User-Agent": "canh-qr"})
+              h = urllib.request.urlopen(req, timeout=60).read().decode("utf-8")
+              m = re.findall(r'const DONATE_LOCK = Object\.freeze\((\{.*?\})\);', h)
+              if len(m) != 1:
+                  bad.append("Không tìm thấy đúng một khóa DONATE_LOCK trên trang (thấy %d)." % len(m))
+              else:
+                  d = json.loads(m[0])
+                  if hashlib.sha256(d.get("qr", "").encode()).hexdigest() != os.environ["QR_SHA"]: bad.append("Ảnh mã QR trên trang KHÁC ảnh gốc.")
+                  if d.get("h") != os.environ["QR_SHA"]: bad.append("Mã băm trong trang khác mã băm gốc.")
+                  if d.get("acc") != os.environ["QR_ACC"]: bad.append("Số tài khoản trên trang khác: %s" % d.get("acc"))
+                  if d.get("holder") != os.environ["QR_HOLDER"]: bad.append("Tên chủ tài khoản trên trang khác: %s" % d.get("holder"))
+                  if d.get("bank") != os.environ["QR_BANK"]: bad.append("Ngân hàng trên trang khác: %s" % d.get("bank"))
+          except Exception as e:
+              bad.append("Không tải được trang: %s" % e)
+          open(os.environ["GITHUB_OUTPUT"], "a").write("bad=%s\n" % json.dumps(bad, ensure_ascii=False))
+          print("\n".join(bad) or "Mã QR, số tài khoản và tên chủ tài khoản đúng như gốc.")
+          PY
+      - name: Báo động bằng Issue
+        if: steps.so.outputs.bad != '[]'
+        uses: actions/github-script@v7
+        env:
+          BAD: ${{ steps.so.outputs.bad }}
+        with:
+          script: |
+            const bad = JSON.parse(process.env.BAD);
+            const title = "⚠️ CẢNH BÁO: mã QR góp gạch trên trang có thay đổi";
+            const open = await github.rest.issues.listForRepo({...context.repo, state: "open", per_page: 100});
+            const body = "Kiểm tra tự động lúc " + new Date().toISOString() + " phát hiện:\n\n- " + bad.join("\n- ") +
+              "\n\nHãy vào trang Góp gạch kiểm tra ngay, đổi mật khẩu GitHub nếu cần, và tạm báo người góp không chuyển khoản cho tới khi xử lý xong.";
+            const old = open.data.find(i => i.title === title);
+            if (old) await github.rest.issues.createComment({...context.repo, issue_number: old.number, body});
+            else await github.rest.issues.create({...context.repo, title, body});
+            core.setFailed(bad.join(" | "));
