@@ -69,7 +69,7 @@ def seo_head(icon_tag=''):
             '<meta property="og:type" content="website"><meta property="og:site_name" content="' + NAME + '">'
             '<meta property="og:title" content="Tiếng Anh không khó – Học tiếng Anh miễn phí"><meta property="og:description" content="' + esc(DESC) + '">'
             '<meta property="og:url" content="' + SITE + '/"><meta property="og:locale" content="vi_VN">'
-            '<meta property="og:image" content="' + SITE + '/og-image.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">'
+            '<meta property="og:image" content="' + SITE + '/og-image.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">'
             '<meta name="twitter:card" content="summary_large_image">'
             '<meta name="msapplication-TileColor" content="#2747C9">'
             '<script type="application/ld+json">' + json.dumps(ld, ensure_ascii=False) + '</script>')
@@ -107,6 +107,17 @@ body{margin:0;background:var(--bg)}
 .prose .say,.prose button{display:none}
 '''
 
+# cấp CEFR của từng bài: lấy từ LESSON_TAGS trong index.html (k = Nhập môn, c = C1–C2, "a1-b1" = A1–B1)
+LEVELS = {}
+def cefr(pid):
+    v = LEVELS.get(pid) or 'all'
+    if v == 'all': return 'Mọi trình độ'
+    name = {'k': 'Pre-A1', 'c': 'C1–C2'}
+    parts = [name.get(x, x.upper()) for x in v.split('-')]
+    if len(parts) == 2 and parts[1] == 'C1–C2': parts[1] = 'C2'
+    if len(parts) == 2 and parts[0] == 'C1–C2': parts[0] = 'C1'
+    return '–'.join(parts)
+
 def page(x, all_ls, data, mark, fonts, icon_tag, css_href):
     p = x['p']; t = p['title']; url = SITE + '/bai/' + x['slug'] + '.html'; d = desc_of(p)
     by_id = {y['p']['id']: y for y in all_ls}
@@ -136,7 +147,7 @@ def page(x, all_ls, data, mark, fonts, icon_tag, css_href):
         sib += [y for y in all_ls if y['path'] and y['path'][0]['id'] == top and y is not x and y not in sib][:12 - len(sib)]
     ld = [{'@context': 'https://schema.org', '@type': 'LearningResource', 'name': t, 'headline': t, 'description': d,
            'inLanguage': 'vi', 'url': url, 'isAccessibleForFree': True, 'learningResourceType': 'Bài học',
-           'educationalLevel': 'Mọi trình độ', 'dateModified': p.get('updated') or '',
+           'educationalLevel': cefr(p['id']), 'dateModified': p.get('updated') or '',
            'publisher': {'@type': 'Organization', 'name': NAME, 'url': SITE + '/', 'logo': SITE + '/icons/icon-512.png'}},
           {'@context': 'https://schema.org', '@type': 'BreadcrumbList', 'itemListElement': [
               {'@type': 'ListItem', 'position': i + 1, 'name': n, 'item': SITE + h} for i, (h, n) in enumerate(crumbs)]}]
@@ -147,7 +158,7 @@ def page(x, all_ls, data, mark, fonts, icon_tag, css_href):
             '<meta property="og:type" content="article"><meta property="og:site_name" content="' + NAME + '">'
             '<meta property="og:title" content="' + esc(t) + '"><meta property="og:description" content="' + esc(d) + '">'
             '<meta property="og:url" content="' + url + '"><meta property="og:locale" content="vi_VN">'
-            '<meta property="og:image" content="' + SITE + '/og-image.png"><meta name="twitter:card" content="summary_large_image">'
+            '<meta property="og:image" content="' + SITE + '/og-image.jpg"><meta name="twitter:card" content="summary_large_image">'
             '<meta name="theme-color" content="#2747C9"><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">'
             + icon_tag + fonts + '<link rel="stylesheet" href="' + css_href + '">'
             '<script type="application/ld+json">' + json.dumps(ld, ensure_ascii=False) + '</script></head><body>'
@@ -190,7 +201,7 @@ def privacy_page(body, mark, fonts, icon_tag, css_href):
             '<meta property="og:type" content="website"><meta property="og:site_name" content="' + NAME + '">'
             '<meta property="og:title" content="' + t + '"><meta property="og:description" content="' + esc(d) + '">'
             '<meta property="og:url" content="' + url + '"><meta property="og:locale" content="vi_VN">'
-            '<meta property="og:image" content="' + SITE + '/og-image.png">'
+            '<meta property="og:image" content="' + SITE + '/og-image.jpg">'
             '<meta name="theme-color" content="#2747C9"><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">'
             + icon_tag + fonts + '<link rel="stylesheet" href="' + css_href + '">'
             '<script type="application/ld+json">' + json.dumps(ld, ensure_ascii=False) + '</script></head><body>'
@@ -224,6 +235,8 @@ def write_all(data, mark, fonts, icon_tag, css, release_date, priv=None):
         urls.insert(1, (SITE + '/' + PRIV, release_date, '0.3'))
     open('dist/sitemap.xml', 'w', encoding='utf8').write('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
         ''.join('<url><loc>' + u + '</loc><lastmod>' + d + '</lastmod><priority>' + pr + '</priority></url>\n' for u, d, pr in urls) + '</urlset>\n')
+    # bảng mã bài → tên trang bài, để nút “Chia sẻ bài” trong trang học dùng đường dẫn /bai/….html
+    open('dist/bai/map.json', 'w', encoding='utf8').write(json.dumps({x['p']['id']: x['slug'] for x in ls}, ensure_ascii=False, separators=(',', ':')))
     open('dist/robots.txt', 'w', encoding='utf8').write('User-agent: *\nAllow: /\nDisallow: /api.php\n\nSitemap: ' + SITE + '/sitemap.xml\n')
     return ls
 
@@ -264,6 +277,10 @@ def main():
     m = re.search(r'<script type="application/json" id="site-data">(.*?)</script>', src, re.S)
     data = json.loads(m.group(1))
     css = re.search(r'<style id="site-css">(.*?)</style>', src, re.S).group(1)
+    mt = re.search(r'const LESSON_TAGS = (\{.*?\});', src, re.S)
+    if mt:
+        try: LEVELS.update({k: v[0] for k, v in json.loads(mt.group(1)).items()})
+        except Exception as e: print('Không đọc được LESSON_TAGS:', e)
     fonts = (re.search(r'<link rel="stylesheet" href="https://fonts\.googleapis\.com[^>]*>', src) or [''])[0]
     icon = (re.search(r'<link rel="icon"[^>]*>', src) or [''])[0]
     try:
