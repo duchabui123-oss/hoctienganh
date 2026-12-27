@@ -25,6 +25,9 @@ jobs:
       - uses: actions/checkout@v5
       - name: Tạo trang bài, sitemap.xml, robots.txt
         run: python3 .github/seo_build.py
+      # tách dữ liệu bài học, câu hỏi và mã trang ra data/*.json, data/app-*.js (chỉ ở bản đăng, index.html trong kho giữ nguyên)
+      - name: Tách dữ liệu ra tệp riêng cho trang nhẹ
+        run: python3 .github/tach_du_lieu.py
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:

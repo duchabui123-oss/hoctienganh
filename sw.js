@@ -2,7 +2,7 @@
    The page opens at once from the saved copy; the newest index.html is fetched in the background and,
    when it is a new release, the page shows a "new version" bar. Lesson edits come from Google Sheets,
    so index.html itself only changes when the site gets new features. */
-const CACHE = "tanm-app-v5";
+const CACHE = "tanm-app-v5";   // 2026.12.27-7: dữ liệu bài học, câu hỏi nằm ở data/*.json (tên có mã băm)
 const CORE = ["./", "index.html", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => Promise.all(CORE.map(u => c.add(u).catch(() => {})))).then(() => self.skipWaiting()));
@@ -36,7 +36,14 @@ self.addEventListener("fetch", e => {
   if(/fonts\.(googleapis|gstatic)\.com$/.test(url.hostname) || url.origin === location.origin){
     // fonts and icons: use the saved copy, refresh it in the background
     e.respondWith(caches.open(CACHE).then(c => c.match(r).then(hit => {
-      const net = fetch(r).then(res => { if(res.ok || res.type === "opaque") c.put(r, res.clone()); return res; }).catch(() => hit);
+      const net = fetch(r).then(res => {
+        if(res.ok || res.type === "opaque"){
+          c.put(r, res.clone());
+          // tệp dữ liệu mang mã băm (data/site-….json, data/quiz-….json, data/app-….js): giữ bản mới nhất, xóa bản cũ cùng loại cho nhẹ máy
+          const m = url.origin === location.origin && url.pathname.match(/\/data\/(site|quiz|app)-[0-9a-f]+\.(json|js)$/);
+          if(m) c.keys().then(ks => ks.forEach(k => { const p = new URL(k.url).pathname; if(p !== url.pathname && new RegExp("/data/" + m[1] + "-[0-9a-f]+\\." + m[2] + "$").test(p)) c.delete(k); }));
+        }
+        return res; }).catch(() => hit);
       return hit || net;
     })));
   }

@@ -237,7 +237,7 @@ def write_all(data, mark, fonts, icon_tag, css, release_date, priv=None):
         ''.join('<url><loc>' + u + '</loc><lastmod>' + d + '</lastmod><priority>' + pr + '</priority></url>\n' for u, d, pr in urls) + '</urlset>\n')
     # bảng mã bài → tên trang bài, để nút “Chia sẻ bài” trong trang học dùng đường dẫn /bai/….html
     open('dist/bai/map.json', 'w', encoding='utf8').write(json.dumps({x['p']['id']: x['slug'] for x in ls}, ensure_ascii=False, separators=(',', ':')))
-    open('dist/robots.txt', 'w', encoding='utf8').write('User-agent: *\nAllow: /\nDisallow: /api.php\n\nSitemap: ' + SITE + '/sitemap.xml\n')
+    open('dist/robots.txt', 'w', encoding='utf8').write('User-agent: *\nAllow: /\n\nSitemap: ' + SITE + '/sitemap.xml\n')
     return ls
 
 # ===================== chạy trên GitHub Actions =====================

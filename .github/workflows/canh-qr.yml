@@ -31,6 +31,14 @@ jobs:
           try:
               req = urllib.request.Request(url, headers={"Cache-Control": "no-cache", "User-Agent": "canh-qr"})
               h = urllib.request.urlopen(req, timeout=60).read().decode("utf-8")
+              # từ bản 2026.12.27-7 mã trang nằm ở tệp riêng data/app-….js (index.html chỉ còn trình tải): đọc tiếp tệp đó
+              ld = re.search(r'id="site-loader">.*?var S = (\{.*?\})', h, re.S)
+              if ld:
+                  app = json.loads(ld.group(1)).get("site-js", "")
+                  req2 = urllib.request.Request("https://tienganhkhongkho.com/" + app, headers={"Cache-Control": "no-cache", "User-Agent": "canh-qr"})
+                  code = urllib.request.urlopen(req2, timeout=60).read()
+                  if not app or hashlib.sha256(code).hexdigest()[:10] != re.sub(r"^.*app-([0-9a-f]+)\.js$", r"\1", app): bad.append("Tệp mã trang %s không khớp mã băm trong tên tệp." % app)
+                  h = code.decode("utf-8")
               m = re.findall(r'const DONATE_LOCK = Object\.freeze\((\{.*?\})\);', h)
               if len(m) != 1:
                   bad.append("Không tìm thấy đúng một khóa DONATE_LOCK trên trang (thấy %d)." % len(m))
