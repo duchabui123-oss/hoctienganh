@@ -1,0 +1,22 @@
+name: Đánh giá AI (Sao Nhỏ)
+# Chạy tay: GitHub → Actions → "Đánh giá AI (Sao Nhỏ)" → Run workflow. Không tự chạy để không tốn lượt AI.
+on:
+  workflow_dispatch:
+    inputs:
+      so_cau:
+        description: "Số câu muốn chấm (để trống = cả 60 câu)"
+        required: false
+        default: ""
+permissions:
+  contents: read
+jobs:
+  cham:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Chấm bộ câu hỏi
+        env:
+          SO_CAU: ${{ inputs.so_cau }}
+          TANM_USER: ${{ secrets.TANM_USER }}
+          TANM_PASS: ${{ secrets.TANM_PASS }}
+        run: python3 .github/danh-gia-ai/danh_gia_ai.py
