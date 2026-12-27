@@ -1788,6 +1788,7 @@ select option{color:var(--ink);background:var(--surface)}
 .sh-stat .c1{color:var(--oc1)}.sh-stat .c2{color:var(--ok)}.sh-stat .c3{color:var(--danger)}.sh-stat .c4{color:var(--oc2)}
 .sh-n{font-weight:700;margin:4px 0}.sh-vi{margin:0 0 10px;color:var(--muted);font-style:italic}.sh-vi small{font-style:normal;font-weight:600}
 .sh-btns{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.sh-hands{background:#EEF2FF;color:#2747C9;border:1px solid #C9D5F5;font-weight:700}.sh-hands.on{background:#FDECEC;color:#B42318;border-color:#F5C2C0}
 .sh-mic{min-width:150px}.sh-mic.on{background:var(--danger);border-color:var(--danger);animation:qzpulse 1.2s infinite}
 .sh-live{margin:8px 0 0;font-size:14px;color:var(--muted)}
 .sh-res{margin-top:10px;padding:10px 14px;border-radius:12px;background:var(--warn-soft);font-size:14.5px}
@@ -11350,12 +11351,15 @@ function listenOnce(onText, onEnd, opt){
     rec.continuous = true; rec.interimResults = true;
     // gợi ý câu mẫu cho máy nghe (chỉ khi opt.bias): Chrome chưa hỗ trợ với máy nghe trên mạng, báo lỗi rồi phải nghe lại nên mất mấy từ đầu. Đọc theo không dùng nữa (2026.12.27-18)
     if(opt.bias && opt.target && SR_PHRASE_OK && window.SpeechRecognitionPhrase){ try{ rec.phrases = [new SpeechRecognitionPhrase(opt.target.replace(/[^A-Za-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim(), 5)]; }catch(e){} }
-    const segs = []; let interim = "", done = false, tIdle = 0, tMax = 0, restarts = 0;
-    const t0 = Date.now(), nw = opt.target ? chepWords(opt.target).length : 10, maxMs = Math.min(60000, 7000 + nw * 1100);
+    const segs = []; let interim = "", done = false, fin = false, tIdle = 0, tMax = 0, tKill = 0, restarts = 0;
+    // có câu mẫu (Đọc theo): tối đa 4 giây + 0,8 giây mỗi từ (câu 5 từ: 8 giây); trước đây 7 giây + 1,1 giây mỗi từ
+    const t0 = Date.now(), nw = opt.target ? chepWords(opt.target).length : 10, maxMs = opt.target ? Math.min(30000, 4000 + nw * 800) : Math.min(60000, 7000 + nw * 1100);
     const rStop = rec.stop.bind(rec), rAbort = rec.abort.bind(rec);
-    const stop = () => { if(done) return; done = true; clearTimeout(tIdle); clearTimeout(tMax); try{ rStop(); }catch(e){} };
+    const stop = () => { if(done) return; done = true; clearTimeout(tIdle); clearTimeout(tMax); try{ rStop(); }catch(e){}
+      // máy nghe có lúc chờ máy chủ vài giây mới báo xong: có câu mẫu thì sau 0,7 giây chốt luôn bằng phần đã nghe
+      if(opt.target) tKill = setTimeout(() => { if(!fin){ finish(); try{ rAbort(); }catch(e){} } }, 700); };
     // em bấm dừng (hoặc trang dừng nghe): không tự nghe tiếp nữa
-    rec.stop = () => { done = true; clearTimeout(tIdle); clearTimeout(tMax); try{ rStop(); }catch(e){} };
+    rec.stop = () => { if(!done) stop(); };
     rec.abort = () => { done = true; clearTimeout(tIdle); clearTimeout(tMax); try{ rAbort(); }catch(e){} };
     const idle = ms => { clearTimeout(tIdle); tIdle = setTimeout(stop, ms); };
     const text = j => segs.map(s => s[Math.min(j, s.length - 1)]).join(" ").replace(/\s+/g, " ").trim();
@@ -11376,23 +11380,28 @@ function listenOnce(onText, onEnd, opt){
       const full = opt.target && (opt.full ? opt.full(live) : paScore(opt.target, [live]).pct >= 100);
       // có câu mẫu (Đọc theo): đọc gần đủ câu thì chốt nhanh như Sao Nhỏ; còn thiếu nhiều thì chờ thêm một chút vì người học hay ngập ngừng
       const near = opt.target && !full && live && paScore(opt.target, [live]).pct >= 70;
-      idle(full ? 450 : opt.target ? (near ? 1100 : interim ? 2000 : 1500) : interim ? 3800 : 3000);
+      idle(full ? 400 : opt.target ? (near ? 900 : interim ? 1500 : 1100) : interim ? 3800 : 3000);
     };
-    rec.onend = () => {
-      if(err === "phrases-not-supported" && !done){ SR_PHRASE_OK = false; err = ""; try{ rec.phrases = []; rec.start(); return; }catch(e){} }
-      // máy (nhất là điện thoại Android) tự ngắt khi em ngừng một chút: nếu câu mẫu chưa đọc xong và còn thời gian thì nghe tiếp, giữ phần đã nghe
-      const fullNow = opt.target && segs.length && (opt.full ? opt.full(text(0)) : paScore(opt.target, [text(0)]).pct >= 100);
-      const mostly = opt.target && segs.length && paScore(opt.target, [text(0)]).pct >= 60;   // đã đọc được phần lớn câu: chấm luôn, không nghe tiếp
-      if(!done && (!err || err === "no-speech") && restarts < 3 && Date.now() - t0 < maxMs - 1500 && (opt.target ? !fullNow && !mostly : !segs.length)){
-        restarts++; interim = ""; try{ rec.start(); return; }catch(e){}
-      }
-      done = true; clearTimeout(tIdle); clearTimeout(tMax);
-      const alts = segs.length ? [0, 1, 2, 3].map(text).filter((v, i, a) => v && a.indexOf(v) === i) : interim.trim() ? [interim.trim()] : [];
+    const finish = () => {
+      if(fin) return; fin = true; done = true; clearTimeout(tIdle); clearTimeout(tMax); clearTimeout(tKill);
+      const tail = interim.trim(), j0 = segs.length ? [0, 1, 2, 3].map(text) : [""];
+      const alts = j0.map(v => (v + " " + tail).trim()).filter((v, i, a) => v && a.indexOf(v) === i);
       if(alts.length) onText(alts);
       onEnd && onEnd(err);
     };
+    rec.onend = () => {
+      if(fin) return;
+      if(err === "phrases-not-supported" && !done){ SR_PHRASE_OK = false; err = ""; try{ rec.phrases = []; rec.start(); return; }catch(e){} }
+      // máy (nhất là điện thoại Android) tự ngắt khi em ngừng một chút: nếu câu mẫu chưa đọc xong và còn thời gian thì nghe tiếp, giữ phần đã nghe
+      const fullNow = opt.target && segs.length && (opt.full ? opt.full(text(0)) : paScore(opt.target, [text(0)]).pct >= 100);
+      // có câu mẫu: chỉ nghe lại khi chưa nghe được chữ nào (đã nghe được một phần thì chấm luôn, không bắt chờ thêm)
+      if(!done && (!err || err === "no-speech") && restarts < (opt.target ? 1 : 3) && Date.now() - t0 < maxMs - 1500 && (opt.target ? !segs.length && !interim.trim() && !fullNow : !segs.length)){
+        restarts++; interim = ""; try{ rec.start(); return; }catch(e){}
+      }
+      finish();
+    };
     if(opt.onAudio){ let a1 = false; rec.onaudiostart = () => { if(!a1){ a1 = true; opt.onAudio(); } }; }
-    idle(8000); tMax = setTimeout(stop, maxMs);
+    idle(opt.target ? 6000 : 8000); tMax = setTimeout(stop, maxMs);
   }
   try{ stopSpeech(); rec.start(); }catch(e){ onEnd && onEnd("fail"); return null; }
   return rec;
@@ -12623,7 +12632,7 @@ const SH_OWN = [
    ===================================================================== */
 const SH_LV = {de: ["Dễ", "de"], vua: ["Vừa", "vua"], kho: ["Khó", "kho"]};
 const SH_BEST = "tanm-sh-best", SH_PREF = "tanm-sh-pref";
-const SH = {lv: "all", src: "all", cur: null, rec: null, mr: null, busy: false, pref: Object.assign({vi: true, auto: true}, store.get(SH_PREF, {}))};
+const SH = {lv: "all", src: "all", cur: null, rec: null, mr: null, busy: false, pref: Object.assign({vi: true, auto: true}, store.get(SH_PREF, {})), hands: false, htok: 0, hmiss: 0, htry: {}};
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 /* máy tính: vừa nghe giọng vừa ghi âm cùng lúc; điện thoại thường không cho dùng micro hai việc một lúc nên ghi âm bằng nút riêng */
 const SH_REC_BOTH = !isAndroid && !isIOS && typeof MediaRecorder !== "undefined" && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
@@ -12853,8 +12862,9 @@ function shPlayHTML(){
       <div class="sh-btns">
         <button class="btn btn-g" data-act="sh-say">${I.speak} Nghe mẫu</button>
         <button class="btn btn-g" data-act="sh-slow">${I.slow} Nghe chậm</button>
-        <button class="btn btn-p sh-mic${SH.rec ? " on" : ""}" data-act="sh-mic"${SRC ? "" : " disabled"}>${MIC_SVG}<span>${SH.rec ? "Đang nghe… đọc xong bấm để dừng" : b ? "Đọc lại" : "Đọc theo"}</span></button>
-        ${recBtn}
+        <button class="btn btn-p sh-mic${SH.rec ? " on" : ""}" data-act="sh-mic"${SRC ? "" : " disabled"}>${MIC_SVG}<span>${SH.rec ? (SH.hands ? "Đang nghe… bạn nói theo đi" : "Đang nghe… đọc xong bấm để dừng") : b ? "Đọc lại" : "Đọc theo"}</span></button>
+        ${SRC ? (SH.hands ? `<button class="btn sh-hands on" data-act="sh-hands">⏹ Dừng nói liên tục</button>` : `<button class="btn sh-hands" data-act="sh-hands" title="Máy tự đọc mẫu, tự nghe, tự sang câu: không phải bấm sau từng câu">📞 Nói liên tục</button>`) : ""}
+        ${SH.hands ? "" : recBtn}
       </div>
       ${b ? `<div class="sh-res ${good ? "good" : ""}" role="status"><b>${b.pct >= 95 ? "Tuyệt vời! Đọc rất rõ." : good ? "Tốt lắm!" : b.pct >= 50 ? "Gần được rồi, đọc lại nhé!" : "Thử lại nhé, nghe mẫu thêm một lần!"}</b> ${b.pct}%${b.heard ? ` · Máy nghe được: “${esc(b.heard)}”` : " · Máy chưa nghe rõ, bạn nói to hơn một chút nhé."}${b.ok.some(x => !x) ? `<small>Bấm vào từ màu đỏ để nghe riêng từ đó.</small>` : ""}</div>` : ""}
       ${C.audio[C.i] ? `<div class="addrow"><button class="btn btn-sm btn-g" data-act="sh-cmp">🔁 So sánh: câu mẫu → giọng bạn</button></div>` : ""}
@@ -12897,14 +12907,14 @@ function shMount(root){
 const shRe = () => { if(LN.tab === "doc-theo") shMount(); };
 
 /* ---------- điều khiển ---------- */
-function shPlay(rate){
+function shPlay(rate, onDone){
   const C = SH.cur; if(!C) return; stopSpeech();
   /* sân khấu dạng video: máy đọc tới đâu chữ sáng tới đó (karaoke); máy không báo vị trí từ thì ước lượng theo tốc độ đọc */
   const i = C.i, n = shWords(C.p.s[i].en).length, r = rate || prefs.rate || 1; let gotB = false, est = 0;
   const stage = () => SH.cur === C && C.i === i ? $(".sh-stage") : null;
   const lit = j => { const st = stage(); if(!st) return; st.querySelectorAll(".shw").forEach((w, k) => { w.classList.toggle("on", k === j); w.classList.toggle("done", k < j); }); };
   const st0 = stage(); if(st0){ st0.classList.remove("shs-done", "shs-ok"); st0.classList.add("play"); }
-  speakParts([{lang: "en", t: C.p.s[i].en}], r, () => { clearInterval(est); lit(n); const st = stage(); if(st) st.classList.remove("play"); }, {
+  speakParts([{lang: "en", t: C.p.s[i].en}], r, () => { clearInterval(est); lit(n); const st = stage(); if(st) st.classList.remove("play"); if(onDone) onDone(); }, {
     onS: () => { const st = stage(); if(st) st.classList.add("play"); lit(0); let j = 0; clearInterval(est);
       est = setInterval(() => { if(gotB || ++j >= n){ clearInterval(est); return; } lit(j); }, Math.max(200, 360 / r)); },
     onB: (e, t) => { if(e.name === "sentence") return; gotB = true; lit((t.slice(0, e.charIndex).match(/\S+/g) || []).length); }});
@@ -12915,7 +12925,7 @@ function shStageHTML(C, pos, n, viText){
     return `<span class="shw${ok === true ? " ok" : ok === false ? " no" : ""}"${ok === false ? ` data-act="sh-word" data-w="${esc(w.w.replace(/^[^A-Za-z0-9']+|[^A-Za-z0-9']+$/g, ""))}" role="button" tabindex="0" title="Bấm để nghe từ này"` : ""}>${esc(w.w)}</span>`; }).join(" ");
   const state = SH.rec ? `<div class="shs-turn"><span class="shs-eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><b>ĐẾN LƯỢT BẠN</b></div><p class="sh-live shs-live">${C.live ? `Máy đang nghe: “${esc(C.live)}”` : "Bạn đọc đi, máy đang nghe…"}</p>`
     : b ? `<div class="shs-score ${b.pct >= 70 ? "good" : ""}"><b>${b.pct}%</b><span>${b.pct >= 95 ? "Tuyệt vời!" : b.pct >= 70 ? "Tốt lắm!" : b.pct >= 50 ? "Gần được rồi!" : "Thử lại nhé!"}</span></div>`
-    : `<p class="shs-hint">Nghe mẫu, rồi bấm <b>Đọc theo</b> và nói đuổi theo</p>`;
+    : SH.hands ? `<p class="shs-hint"><b>Nói liên tục:</b> nghe mẫu xong là nói theo luôn, máy tự nghe và tự sang câu</p>` : `<p class="shs-hint">Nghe mẫu, rồi bấm <b>Đọc theo</b> và nói đuổi theo</p>`;
   return `<div class="sh-stage${SH.rec ? " rec" : b ? ` shs-done${b.pct >= 70 ? " shs-ok" : ""}` : ""}">
     <div class="shs-top"><span class="shs-chip">ĐỌC THEO • CÂU ${pos}/${n}</span><span class="shs-mascot" aria-hidden="true">⭐</span></div>
     <p class="shs-en" lang="en">${words}</p>
@@ -12923,16 +12933,39 @@ function shStageHTML(C, pos, n, viText){
     <div class="shs-state" role="status">${state}</div>
     <div class="shs-bar" aria-hidden="true"><i style="width:${Math.round(pos * 100 / n)}%"></i></div></div>`;
 }
-function shGo(i){ const C = SH.cur; if(!C) return; shStopAll(); C.i = i; C.last = null; C.live = ""; shRe(); }
+function shGo(i){ const C = SH.cur; if(!C) return; shStopAll(); SH.htok++; C.i = i; C.last = null; C.live = ""; shRe(); }
 function shNext(){
   const C = SH.cur; if(!C) return; const k = C.order.indexOf(C.i);
   if(k >= C.order.length - 1){ shStopAll(); C.done = true; shRe(); return; }
-  shGo(C.order[k + 1]); if(SH.pref.auto) setTimeout(() => { if(SH.cur === C && !C.done) shPlay(); }, 250);
+  shGo(C.order[k + 1]);
+  if(SH.hands) setTimeout(() => { if(SH.cur === C && !C.done) shHandsStep(); }, 250);
+  else if(SH.pref.auto) setTimeout(() => { if(SH.cur === C && !C.done) shPlay(); }, 250);
 }
+/* ---------- Nói liên tục (2026.12.27-18): giống “Nói bằng giọng” của Trò chuyện với AI.
+   Máy đọc mẫu → tự bật micro → chấm → đạt thì sang câu tiếp, chưa đạt thì đọc mẫu và nghe lại một lần nữa rồi mới sang câu.
+   Lựa chọn được nhớ (lần sau mở bài là chạy luôn); bấm Dừng thì quay về bấm từng câu. Hai lần liền không nghe thấy gì thì tự dừng. */
+function shHandsStep(){
+  const C = SH.cur; if(!C || C.done || !SH.hands || LN.tab !== "doc-theo" || route() !== "luyen-noi"){ SH.hands = false; return; }
+  const i = C.i, tok = ++SH.htok;
+  shPlay(null, () => setTimeout(() => { if(SH.hands && SH.htok === tok && SH.cur === C && C.i === i && !SH.rec) shMic(); }, 250));
+}
+function shHandsOn(){ SH.hands = true; SH.hmiss = 0; SH.htry = {}; SH.pref.hands = true; store.set(SH_PREF, SH.pref); shStopAll(); stopSpeech(); shRe(); shHandsStep(); }
+function shHandsOff(msg){ SH.hands = false; SH.htok++; SH.pref.hands = false; store.set(SH_PREF, SH.pref); shStopAll(); stopSpeech(); shRe(); if(msg) toast(msg); }
+function shHandsAfter(C, i, r, heard){
+  if(!SH.hands || SH.cur !== C || C.i !== i) return;
+  if(!heard){ if(++SH.hmiss >= 2){ shHandsOff("Máy chưa nghe thấy bạn nói nên đã dừng Nói liên tục. Bấm Nói liên tục để chạy lại."); return; } }
+  else SH.hmiss = 0;
+  const tries = SH.htry[i] = (SH.htry[i] || 0) + 1, tok = ++SH.htok;
+  setTimeout(() => {
+    if(!SH.hands || SH.htok !== tok || SH.cur !== C || C.i !== i) return;
+    if(r.pct >= 70 || tries >= 2) shNext(); else shHandsStep();
+  }, r.pct >= 70 ? 900 : 1300);
+}
+function shStart(){ if(SH.pref.hands && SRC){ SH.hands = true; SH.hmiss = 0; SH.htry = {}; shRe(); shHandsStep(); } else shPlay(); }
 function shStopAll(){ if(SH.rec){ try{ SH.rec.abort(); }catch(e){} SH.rec = null; } if(SH.mr){ SH.mr.stop(); SH.mr = null; } if(SH.audioEl){ try{ SH.audioEl.pause(); }catch(e){} } clearTimeout(SH.tAuto); }
 async function shMic(){
   const C = SH.cur; if(!C) return;
-  if(SH.rec){ try{ SH.rec.stop(); }catch(e){} return; }
+  if(SH.rec){ if(SH.hands){ shHandsOff(); return; } try{ SH.rec.stop(); }catch(e){} return; }
   const i = C.i; C.live = ""; let rec = null, recP = null;
   // bật máy nghe giọng NGAY (trước đây mở ghi âm trước nên chậm và kém nhạy); ghi âm chỉ bắt đầu khi micro đã mở cho máy nghe
   // 2026.12.27-18: không ghi âm song song nữa (mở thêm luồng micro làm máy nghe kém nhạy hơn Sao Nhỏ). Muốn nghe lại giọng mình thì bấm nút Ghi âm riêng
@@ -12947,8 +12980,10 @@ async function shMic(){
       if(alts && (alts.length || !err || err === "no-speech")){
         const r = shScore(C.p.s[i].en, alts || []); C.last = r;
         if(!C.best[i] || r.pct >= C.best[i].pct) C.best[i] = r;
+        if(SH.hands){ shRe(); shHandsAfter(C, i, r, !!(alts && alts.length)); return; }
         if(r.pct >= 70 && SH.pref.auto){ clearTimeout(SH.tAuto); SH.tAuto = setTimeout(() => { if(SH.cur === C && C.i === i && !SH.rec) shNext(); }, 1200); }
       }
+      if(SH.hands && err && err !== "no-speech"){ shHandsOff(); return; }
       shRe();
     }, C.p.s[i].en, wantRec ? () => { if(!recP) recP = shRecStart(true); } : null);
   if(!SH.rec && recP){ const r0 = await recP; if(r0) await r0.stop(); }
@@ -12966,25 +13001,26 @@ document.addEventListener("click", e => {
   const a = b.dataset.act; if(b.tagName !== "INPUT") e.preventDefault();
   if(a === "sh-lv"){ SH.lv = b.dataset.v; shRe(); }
   else if(a === "sh-src"){ SH.src = b.dataset.v; shRe(); }
-  else if(a === "sh-open"){ shOpen(b.dataset.id); shRe(); window.scrollTo({top: Math.max(0, ($("#ln-root").getBoundingClientRect().top + scrollY) - 80)}); setTimeout(() => SH.cur && shPlay(), 300); }
-  else if(a === "sh-back"){ shStopAll(); stopSpeech(); if(SH.cur) Object.values(SH.cur.audio).forEach(u => URL.revokeObjectURL(u)); SH.cur = null; shRe(); }
+  else if(a === "sh-open"){ shOpen(b.dataset.id); shRe(); window.scrollTo({top: Math.max(0, ($("#ln-root").getBoundingClientRect().top + scrollY) - 80)}); setTimeout(() => SH.cur && shStart(), 300); }
+  else if(a === "sh-back"){ SH.hands = false; SH.htok++; shStopAll(); stopSpeech(); if(SH.cur) Object.values(SH.cur.audio).forEach(u => URL.revokeObjectURL(u)); SH.cur = null; shRe(); }
   else if(a === "sh-say") shPlay();
   else if(a === "sh-slow") shPlay(Math.max(.5, (prefs.rate || 1) * .7));
   else if(a === "sh-all"){ const C = SH.cur; if(C){ shStopAll(); stopSpeech(); speakParts(C.p.s.map(s => ({lang: "en", t: s.en})), prefs.rate, null, {gap: 350}); } }
   else if(a === "sh-mic") shMic();
+  else if(a === "sh-hands"){ if(SH.hands) shHandsOff(); else shHandsOn(); }
   else if(a === "sh-recbtn") shRecToggle();
   else if(a === "sh-cmp") shCompare(SH.cur.i);
   else if(a === "sh-word") sayEnglish(b.dataset.w);
   else if(a === "sh-go"){ if(SH.cur && +b.dataset.i !== SH.cur.i && SH.cur.order.includes(+b.dataset.i)) shGo(+b.dataset.i); }
   else if(a === "sh-next") shNext();
-  else if(a === "sh-prev"){ const C = SH.cur, k = C.order.indexOf(C.i); if(k > 0) shGo(C.order[k - 1]); }
+  else if(a === "sh-prev"){ const C = SH.cur, k = C.order.indexOf(C.i); if(k > 0){ shGo(C.order[k - 1]); if(SH.hands) setTimeout(shHandsStep, 250); } }
   else if(a === "sh-pvi"){ SH.pref.vi = b.checked; store.set(SH_PREF, SH.pref); shRe(); }
   else if(a === "sh-pauto"){ SH.pref.auto = b.checked; store.set(SH_PREF, SH.pref); }
-  else if(a === "sh-again"){ const id = SH.cur.p.id; shOpen(id); shRe(); setTimeout(() => SH.cur && shPlay(), 300); }
-  else if(a === "sh-weak"){ const C = SH.cur, weak = C.order.filter(i => !C.best[i] || C.best[i].pct < 70); shOpen(C.p.id, weak); shRe(); setTimeout(() => SH.cur && shPlay(), 300); }
+  else if(a === "sh-again"){ const id = SH.cur.p.id; shOpen(id); shRe(); setTimeout(() => SH.cur && shStart(), 300); }
+  else if(a === "sh-weak"){ const C = SH.cur, weak = C.order.filter(i => !C.best[i] || C.best[i].pct < 70); shOpen(C.p.id, weak); shRe(); setTimeout(() => SH.cur && shStart(), 300); }
 }, true);
 document.addEventListener("keydown", e => { const t = e.target.closest && e.target.closest('[data-act="sh-word"]'); if(t && (e.key === "Enter" || e.key === " ")){ e.preventDefault(); sayEnglish(t.dataset.w); } });
-window.addEventListener("hashchange", () => { if(route() !== "luyen-noi") shStopAll(); });
+window.addEventListener("hashchange", () => { if(route() !== "luyen-noi"){ SH.hands = false; SH.htok++; shStopAll(); } });
 if(location.protocol === "file:") window.__sh = {SH, shScore, shAll, shSite, shRe, shWords, shNorm};   // chỉ để kiểm thử khi mở file trên máy
 
 /* ===== Xem dạng video (2026.11.20) =====
